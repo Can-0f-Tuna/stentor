@@ -34,21 +34,23 @@ const CLOUD_ASK = { signin: 'Sign in to use Stentor Cloud.', buy: 'Subscribe to 
 function renderPlan(s) {
   const a = s.account, step = cloudStep(s), b = (a && a.billing) || {}, cloud = (a && a.cloud) || {};
   const plus = step === 'plus', fix = b.status === 'past_due'; // a subscription waiting for its payment is fixed where it is managed
+  const given = plus && !b.status; // Stentor Cloud given from the admin page: no subscription to show or manage
   $('planPerks').hidden = plus;
   $('planLine').textContent = plus ? 'Cloud transcription, the clean-up and edit by voice, with no API key of your own.'
     : 'The easiest way to dictate: sign in, subscribe, and talk. Free alternatives stay under Where: This computer, or your own key.';
-  $('planName').textContent = plus ? 'Subscribed' : step === 'soon' ? 'Opening soon' : 'Recommended';
+  $('planName').textContent = given ? 'On' : plus ? 'Subscribed' : step === 'soon' ? 'Opening soon' : step === 'signin' ? 'Not signed in' : 'Not subscribed';
   $('planBill').textContent = b.pending ? 'Payment processing. Stentor Cloud turns on as soon as it goes through.' : fix ? 'The last payment didn\'t go through. Update it in Manage subscription.'
     : plus && b.cancel_at_period_end && day(b.renews_at) ? `Ends on ${day(b.renews_at)}. It doesn't renew.`
     : plus && day(b.renews_at) ? `Renews on ${day(b.renews_at)}.`
+    : given ? 'Stentor Cloud is on for your account. There is nothing to pay.'
     : !plus && b.status ? 'Your Stentor Cloud subscription has ended.'
     : step === 'signin' ? 'Sign in with Google, then subscribe.' : step === 'soon' ? 'It is not open for subscriptions yet. Until then, dictate with This computer or your own key.'
-    : 'Subscribe in your browser, then dictate here with no key.';
+    : plus ? 'Stentor Cloud is on for your account.' : 'Subscribe in your browser, then dictate here with no key.';
   const btn = $('planBtn');
   btn.dataset.kind = plus || fix ? 'manage' : 'upgrade';
   btn.textContent = plus || fix ? 'Manage subscription' : 'Subscribe';
   btn.classList.toggle('primary', !plus && !fix);
-  btn.hidden = step === 'signin' || (step === 'soon' && !fix) || (!!b.pending && !plus); // nothing to buy while a payment is on its way
+  btn.hidden = given || step === 'signin' || (step === 'soon' && !fix) || (!!b.pending && !plus); // nothing to buy while a payment is on its way
   if (step === 'signin' && signIn.parentNode !== $('planRow')) $('planRow').append(signIn);
   signIn.hidden = step !== 'signin';
   if (!plus) return;
@@ -119,7 +121,9 @@ pageHooks.renders.push(s => {
   if (b && !b.querySelector('.rec') && cloudStep(s) !== 'plus') b.append(Object.assign(document.createElement('span'), { className: 'rec', textContent: 'Recommended' }));
 });
 pageHooks.renders.push(renderPlan);
-$('premGroup').before($('planGroup')); // Stentor Cloud comes first, as the features below follow from it
+// Stentor Cloud, its features and the account sit right under Transcription and Languages, near where Stentor Cloud is picked,
+// not with the other extension sections at the end of the page.
+document.querySelector('section[aria-labelledby="h-lang"]').after($('planGroup'), $('premGroup'), $('acctGroup'));
 let billingOpen = false, lastCheck = Date.now();
 $('planBtn').onclick = async () => {
   const btn = $('planBtn'), msg = $('planMsg'), upgrade = btn.dataset.kind === 'upgrade';
