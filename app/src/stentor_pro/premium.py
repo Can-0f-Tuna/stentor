@@ -37,6 +37,7 @@ FIELDS = {
     "learned_fixes": {},  # heard -> written, learned; your word_overrides win
     "plus_cloud": True,  # Stentor Cloud: transcribe on the Stentor server instead of the service in the settings
     "plus_clean": True,  # a language model cleans up each dictation before it is pasted (fillers, self-corrections, English words)
+    "clean_mode": "dictation",  # prompt reorganizes the draft into a request for an AI assistant
     "clean_model": "qwen/qwen3.8-27b",  # which one; CLEAN_MODELS below, the same list as the server's
 }
 
@@ -50,6 +51,7 @@ SKIPPED = {
     "long": "the model wrote much more than you said, kept what you said",
     "short": "the model dropped too much, kept what you said",
     "empty": "the model answered nothing, kept what you said",
+    "detail": "the edit may have changed a detail, kept what you said",
 }
 CLEAN_MODELS = {"qwen/qwen3.8-27b": "Qwen3.8 27B", "openai/gpt-oss-120b": "GPT-OSS 120B", "openai/gpt-oss-20b": "GPT-OSS 20B"}
 
@@ -192,12 +194,16 @@ class Client:
         if len(text) > MAX_TEXT:
             raise PremiumError("too long to clean up")
         model = option(self.cfg, "clean_model")
-        reply = self._post("clean", {"text": text, "app": app[:MAX_APP], "title": title[:MAX_TITLE],
-                                     "languages": self.cfg.language_codes(), "model": model if model in CLEAN_MODELS else "",
-                                     "terms": terms_of(option(self.cfg, "learned_terms"))[-MAX_TERMS:]},
-                           timeout=clean_wait(text))
+        body = {"text": text, "app": app[:MAX_APP], "title": title[:MAX_TITLE],
+                "languages": self.cfg.language_codes(), "model": model if model in CLEAN_MODELS else "",
+                "terms": terms_of(option(self.cfg, "learned_terms"))[-MAX_TERMS:]}
+        if option(self.cfg, "clean_mode") == "prompt":
+            body["mode"] = "prompt"
+        reply = self._post("clean", body, timeout=clean_wait(text))
         if reply.get("skipped"):  # the server gave the text back untouched: say why instead of "nothing to change"
             raise PremiumError(SKIPPED.get(reply["skipped"], "the clean-up was skipped"))
+        if body.get("mode") == "prompt" and reply.get("mode") != "prompt":
+            raise PremiumError("Prompt mode is unavailable, kept what you said")
         return self._text(reply), str(reply.get("model") or "")
 
     def learn(self, transcript: str, corrections: list, terms: list, fixes: dict) -> tuple[list, dict]:

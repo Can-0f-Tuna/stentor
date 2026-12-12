@@ -199,6 +199,10 @@ function renderPremium(s) {
 function renderClean(s) {
   const c = s.config, sel = $('clean_model'), models = (s.clean && s.clean.models) || {};
   $('cleanBox').hidden = !c.plus_clean;
+  document.querySelectorAll('#clean_mode button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === c.clean_mode)));
+  $('cleanHint').textContent = c.clean_mode === 'prompt'
+    ? 'Turn each dictation into a clear request for an AI assistant. Stentor can rephrase and regroup your ideas into paragraphs. It leaves questions for the assistant to answer.'
+    : 'Keep your wording. Remove filler words, fix spelling and punctuation, and write English terms like GitHub in English.';
   if (sel.options.length !== Object.keys(models).length) {
     sel.textContent = '';
     for (const [id, name] of Object.entries(models)) sel.append(new Option(name, id));
@@ -229,6 +233,7 @@ function revealPremium() {
 REC.edit_hotkey = { keys: 'editKeys', btn: 'recEdit', msg: 'editMsg' };
 $('recEdit').onclick = () => { startRec('edit_hotkey'); if (recording === 'edit_hotkey') $('editOff').hidden = true; };
 for (const id of ['plus_clean', 'premium_learn']) $(id).addEventListener('change', () => save({ [id]: $(id).checked }));
+document.querySelectorAll('#clean_mode button').forEach(b => b.onclick = () => save({ clean_mode: b.dataset.v }));
 $('clean_model').addEventListener('change', () => save({ clean_model: $('clean_model').value }));
 $('editOff').onclick = () => save({ edit_hotkey: '' });
 $('forget').onclick = () => { if (confirm('Forget every word and fix the dictionary learned?')) save({ learned_terms: '', learned_fixes: {} }); };

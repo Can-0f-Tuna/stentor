@@ -316,6 +316,8 @@ class Extension:
             new.extra["plus_clean"] = False
         elif changes.get("plus_clean") is True:
             new.live_text = False
+        if option(new, "clean_mode") not in ("dictation", "prompt"):
+            raise ValueError("pick Dictation or AI prompt")
         if option(new, "clean_model") not in premium.CLEAN_MODELS:
             raise ValueError("pick a clean-up model from the list")
         main = parse_hotkey(new.hotkey)

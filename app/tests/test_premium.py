@@ -468,3 +468,17 @@ def test_learned_terms_join_the_spelling_hint_within_the_limit(cloud_account):
 class FakeRecorderStub:
     def stop(self):
         return None
+
+
+def test_prompt_mode_pastes_one_reorganized_request_and_keeps_the_original_on_fallback(api, site, pro, cloud_account, monkeypatch):
+    api.text = "the deadline is Friday so can you compare both plans and also check the budget"
+    written = "Can you compare both plans? The deadline is Friday.\n\nPlease also check the budget."
+    site.replies["clean"] = (200, {"text": written, "mode": "prompt", "cleaned": True})
+    d, out, _ = clean_dictation(api, site, pro, monkeypatch, extra={"clean_mode": "prompt"})
+    say(d)
+    assert [call["text"] for call in out.calls] == [written]
+    assert [req["body"]["mode"] for req in site.posts("clean")] == ["prompt"]
+    for fallback in [{"text": "standard edit"}, {"text": api.text, "skipped": "detail"}]:
+        site.replies["clean"] = (200, fallback)
+        say(d)
+        assert out.calls[-1]["text"].strip() == api.text and not pro.session(d).last_clean["ok"]
