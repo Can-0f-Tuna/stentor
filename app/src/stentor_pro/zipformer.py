@@ -17,6 +17,7 @@ STEP = 128  # frames it moves on by
 STRIDE = STEP * SHIFT
 NEEDED = (WINDOW + 1) * SHIFT  # a frame reaches 120 samples to either side of its 10 ms
 PADDING = bytes(2 * 24000)  # silence that brings the last words out of the encoder
+MARGIN = 3.0  # an end mark this close behind "nothing here" is written. Chosen on 149 reviewed dictations
 
 
 def _mel_weights() -> np.ndarray:
@@ -80,13 +81,16 @@ class Model:
         for line in (folder / "tokens.txt").read_text(encoding="utf-8").splitlines():
             token, number = line.rsplit(" ", 1)
             self.spell[int(number)] = token.replace("▁", " ")
+        self.ends = [i for i, token in self.spell.items() if token in (".", "?", "!")]
+        self.unmarked = np.full(len(self.ends), -np.inf, np.float32)
         self.beginning = self.context([-1, 0])
 
     def context(self, last: list) -> np.ndarray:
         return self.decoder.run(None, {"y": np.array([last], dtype=np.int64)})[0]
 
-    def step(self, pcm, state: list, ids: list, ctx, context: bool) -> tuple:
-        """One encoder step. Adds what it heard to `ids` and returns the state after it."""
+    def step(self, pcm, state: list, ids: list, ctx, context: bool, marks) -> tuple:
+        """One encoder step. Adds what it heard to `ids` and returns the state after it. `marks`: how close each end mark
+        has come since the last token."""
         encoded, *state = self.encoder.run(None, dict(zip(self.names, [features(pcm, context), *state], strict=True)))
         for i in range(encoded.shape[1]):
             logits = self.joiner.run(None, {"encoder_out": encoded[0, i:i + 1], "decoder_out": ctx})[0]
@@ -94,7 +98,17 @@ class Model:
             if symbol not in (0, 2):  # blank, unknown
                 ids.append(symbol)
                 ctx = self.context(ids[-2:])
-        return state, ctx
+                marks = self.unmarked
+            else:
+                marks = np.maximum(marks, logits[0, self.ends] - logits[0, 0])
+        return state, ctx, marks
+
+    def text(self, ids: list, marks) -> str:
+        """The words, and the end mark that the model nearly wrote: it leaves out most of them, and knows which it is."""
+        text = "".join(self.spell[i] for i in ids[2:]).strip()
+        if text and text[-1] not in ".?!:;…" and marks.max() > -MARGIN:
+            text = text.rstrip(",") + self.spell[self.ends[int(marks.argmax())]]
+        return text
 
 
 class Stream:
@@ -106,6 +120,7 @@ class Stream:
         self.ids = [-1, 0]
         self.ctx = model.beginning
         self.state = model.initial
+        self.marks = model.unmarked
         self.context = False  # a frame from the step before is in front of `pcm`
 
     def ready(self) -> bool:
@@ -113,17 +128,17 @@ class Stream:
 
     def advance(self):
         while self.ready():
-            self.state, self.ctx = self.model.step(self.pcm[:2 * (NEEDED + self.context * SHIFT)], self.state, self.ids,
-                                                   self.ctx, self.context)
+            self.state, self.ctx, self.marks = self.model.step(self.pcm[:2 * (NEEDED + self.context * SHIFT)], self.state,
+                                                               self.ids, self.ctx, self.context, self.marks)
             del self.pcm[:2 * (STRIDE if self.context else STRIDE - SHIFT)]
             self.context = True
 
     def result(self) -> str:
         """The text so far. Works on copies: ONNX Runtime returns new state arrays, so the stream can go on."""
         pending = self.pcm + PADDING
-        state, ids, ctx, context = self.state, self.ids.copy(), self.ctx, self.context
+        state, ids, ctx, context, marks = self.state, self.ids.copy(), self.ctx, self.context, self.marks
         while (len(pending) // 2 + SHIFT // 2) // SHIFT > WINDOW + context:
-            state, ctx = self.model.step(pending[:2 * (NEEDED + context * SHIFT)], state, ids, ctx, context)
+            state, ctx, marks = self.model.step(pending[:2 * (NEEDED + context * SHIFT)], state, ids, ctx, context, marks)
             del pending[:2 * (STRIDE if context else STRIDE - SHIFT)]
             context = True
-        return "".join(self.model.spell[i] for i in ids[2:]).strip()
+        return self.model.text(ids, marks)

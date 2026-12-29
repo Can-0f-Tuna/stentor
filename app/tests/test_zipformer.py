@@ -1,5 +1,7 @@
 """The streaming recognizer: its sound features against Kaldi's, and that looking at the text so far changes nothing.
 What the model hears is checked where it has been downloaded."""
+import types
+
 import numpy as np
 import pytest
 
@@ -28,18 +30,21 @@ def test_a_step_with_the_frame_before_it_gives_the_same_features():
 
 class Counting:
     """In place of the model: each step "hears" the frames it is given, as numbers that must follow on."""
-    beginning = None
+    beginning = unmarked = None
 
     def __init__(self):
         self.initial = 0  # the frame the next step should start at
         self.spell = {i: chr(i) for i in range(1, 60000)}
 
-    def step(self, pcm, state, ids, ctx, context):
+    def step(self, pcm, state, ids, ctx, context, marks):
         frames = np.frombuffer(pcm, "<i2")[SHIFT * int(context):]
         if frames[0]:  # not yet the silence put after the end
             assert frames[0] == state + 1  # nothing skipped, nothing twice
         ids.append(state // zipformer.STEP + 65)
-        return state + zipformer.STEP, ctx
+        return state + zipformer.STEP, ctx, marks
+
+    def text(self, ids, marks):
+        return "".join(self.spell[i] for i in ids[2:])
 
 
 def numbered(seconds: float) -> bytes:
@@ -61,6 +66,38 @@ def test_every_frame_goes_through_once_whatever_the_blocks_and_the_looks(block):
     plain.advance()
     assert looked.result() == plain.result() and len(plain.result()) >= 6.0 * 16000 // STRIDE
     assert len(looked.pcm) < 2 * (NEEDED + SHIFT)  # what was heard is let go
+
+
+class Scores:
+    """A Model without its weights: `frames` holds what the joiner would say at each frame."""
+
+    def __init__(self, frames):
+        self.model = model = object.__new__(zipformer.Model)
+        model.spell = {0: "", 1: " yes", 3: ".", 4: "?", 5: ","}
+        model.ends, model.unmarked = [3, 4], np.full(2, -np.inf, np.float32)
+        model.names, model.context = ["x"], lambda last: None
+        model.encoder = types.SimpleNamespace(run=lambda _, inputs: [np.zeros((1, len(frames), 1), np.float32)])
+        model.joiner = types.SimpleNamespace(run=lambda _, inputs, rows=iter(frames): [np.array([next(rows)], np.float32)])
+
+    def text(self):
+        ids = [-1, 0]
+        _, _, marks = self.model.step(numbered(1.5), [], ids, None, False, self.model.unmarked)
+        return self.model.text(ids, marks)
+
+
+# scores for: nothing, "yes", unknown, ".", "?", ","
+YES, NEAR, FAR, COMMA = [0, 9, 0, 0, 0, 0], [0, -9, -9, -4, -2, -9], [0, -9, -9, -4, -5, -9], [0, 0, 0, 0, 0, 9]
+
+
+@pytest.mark.parametrize("frames, text", [
+    ([YES, FAR, NEAR, FAR], "yes?"),  # the mark that came closest, once the words are out
+    ([YES, COMMA, NEAR], "yes?"),  # not ",?"
+    ([YES, FAR], "yes"),  # none came close: the sentence may go on
+    ([NEAR, YES, FAR], "yes"),  # what was close before the last word says nothing about the end
+    ([NEAR, FAR], ""),  # no words, no mark
+])
+def test_an_end_mark_the_model_nearly_wrote_is_written(frames, text):
+    assert Scores(frames).text() == text
 
 
 def test_float_audio_becomes_its_samples_again():
