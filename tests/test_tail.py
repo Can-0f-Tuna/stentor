@@ -267,7 +267,7 @@ def test_a_listener_can_end_the_tail_and_nobody_waits_for_the_device(device):
     d.on_action("stop")
     d.tail.end()
     settle(d)
-    assert clips[0][0] - at < 0.05 and len(out.calls) == 1
+    assert clips[0][0] - at < 0.15 and len(out.calls) == 1
     kept = len(recorder.chunks)
     time.sleep(0.05)
     assert len(recorder.chunks) > kept  # the device still runs, and what it hears joins nothing

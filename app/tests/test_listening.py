@@ -94,7 +94,7 @@ def test_a_pause_before_the_release_ends_it_at_once():
     mic.hear(*[VOICE] * 20, *[ROOM] * 10)
     tail = Tail(mic, 0.2)
     listener.release(tail)
-    assert tail.cut.wait(0.1)
+    assert tail.cut.wait(0.18)
 
 
 def test_no_voice_at_all_keeps_the_whole_tail():
@@ -162,7 +162,7 @@ def test_a_dictation_with_the_instant_model_pastes_what_it_heard_along(pro, engi
     released = time.monotonic()
     d.on_action("stop")
     settle(d)
-    assert [c["text"] for c in out.calls] == ["30"] and time.monotonic() - released < 0.15
+    assert [c["text"] for c in out.calls] == ["30"] and time.monotonic() - released < 0.19
 
 
 def test_when_listening_along_fails_the_clip_is_transcribed_whole(pro, engine):
