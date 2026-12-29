@@ -210,7 +210,7 @@ def test_a_saved_0_8_3_config_and_account_keep_working(tmp_path, pro, monkeypatc
     after = config.load()
     assert after.extra == {"edit_hotkey": "alt+ctrl+e", "premium_learn": True, "learned_terms": "Kubernetes, pnpm",
                            "learned_fixes": {"get hub": "GitHub"}, "plus_cloud": True, "plus_clean": True,
-                           "clean_model": "qwen/qwen3.8-27b"}
+                           "clean_mode": "dictation", "clean_model": "qwen/qwen3.8-27b"}
 
 
 def retried(monkeypatch, *answers):
@@ -337,3 +337,15 @@ def test_delete_answers_with_sharing_already_off(server, tmp_path, monkeypatch):
     monkeypatch.setattr(pro.account, "_request", lambda *a, **k: (200, {"deleted": 2, "files_pending": False}))
     status, state = call(server, "/api/sharing/delete", {})
     assert status == 200 and state["deleted"]["deleted"] == 2 and state["sharing"]["answer"] == "no"
+
+
+def test_clean_mode_is_opt_in_and_remembered_when_clean_up_is_off(server, tmp_path):
+    assert call(server, "/api/state")[1]["config"]["clean_mode"] == "dictation"
+    assert call(server, "/api/config", {"clean_mode": "rewrite"})[0] == 400
+    code, state = call(server, "/api/config", {"clean_mode": "prompt"})
+    assert code == 200 and state["config"]["clean_mode"] == "prompt"
+    assert config.load(tmp_path / "config.toml").extra["clean_mode"] == "prompt"
+    call(server, "/api/config", {"live_text": True})
+    cfg = call(server, "/api/state")[1]["config"]
+    assert cfg["live_text"] and not cfg["plus_clean"] and cfg["clean_mode"] == "prompt"
+    assert call(server, "/api/config", {"clean_mode": "dictation"})[0] == 200

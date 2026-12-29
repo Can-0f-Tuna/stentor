@@ -86,9 +86,14 @@
         <div class="acts-start"><button class="btn small" id="recEdit">Change</button><button class="link" id="editOff" aria-label="Turn off the edit-by-voice shortcut">Turn off</button><span class="note" id="editMsg"></span></div>
       </div>
     </div>
-    <label class="row"><span class="text"><b>Clean up what you said</b><span class="hint">Drops the “uh”s and “like”s, keeps only what you settled on when you correct yourself, writes English words like <bdi>גיטהאב</bdi> as GitHub, adds punctuation, and fits the app: a short message in chat, sentences in email, steps as a list for an AI assistant. The text, the app’s name and its window title go through the Stentor server to a language model. If it takes too long, the text comes as heard. Choosing As you speak turns this off.</span></span><span class="tag prem"></span><input type="checkbox" class="switch prem-on" id="plus_clean"></label>
+    <label class="row"><span class="text"><b>Clean up what you said</b><span class="hint">When you finish, Stentor sends the text, app name and window title to a language model. If it takes too long, you get the original text. Choosing As you speak turns this off.</span></span><span class="tag prem"></span><input type="checkbox" class="switch prem-on" id="plus_clean"></label>
     <div class="item prem-on" id="cleanBox">
-      <div class="row"><label class="text" for="clean_model"><b>Clean-up model</b><span class="hint">The language model that cleans up your text.</span></label><select id="clean_model" class="more"></select></div>
+      <div><div class="seg" id="clean_mode" role="group" aria-label="Writing mode" aria-describedby="cleanHint">
+        <button type="button" data-v="dictation">Dictation</button>
+        <button type="button" data-v="prompt">AI prompt</button>
+      </div></div>
+      <p class="hint" id="cleanHint" aria-live="polite"></p>
+      <div class="row"><label class="text" for="clean_model"><b>Clean-up model</b></label><select id="clean_model" class="more"></select></div>
       <p class="hint" id="cleanLast" aria-live="polite"></p>
     </div>
     <div class="item">
