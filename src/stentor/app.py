@@ -50,8 +50,14 @@ class Tail:
         self.wanted = self.released + int(seconds * audio.SAMPLE_RATE)
         self.ends = time.monotonic() + seconds
         self.limit = self.ends + TAIL_GRACE if seconds else self.ends
-        self.cut = threading.Event()  # the next press: stop now
+        self.cut = threading.Event()  # stop now: the next press, or the voice has ended
+        self.voice_ended = False
         self.stopped = threading.Event()
+
+    def end(self):
+        """For whoever listens along: the voice had ended, so there is no last word to wait for."""
+        self.voice_ended = True
+        self.cut.set()
 
     def run_out(self):
         while True:
@@ -61,6 +67,8 @@ class Tail:
             if self.cut.wait(0.01):
                 break
         try:
+            if self.voice_ended or self.recorder.samples >= self.wanted > self.released:
+                return self.recorder.stop(wait=False)
             return self.recorder.stop()
         finally:
             self.stopped.set()
@@ -83,6 +91,8 @@ class Dictation:
         self.copier = copier or paste.copy_text
         self.second_work = None  # what takes a recording made with the second hotkey; None for a dictation
         self.recorder = None
+        self.listener = None  # an extension that hears the recording as it is made; see extensions.listen
+        self.current = threading.local()  # .listener: the one whose recording this thread is working on
         self.tail = None  # the last recording, while it runs out
         self.live = None  # types while you speak, when turned on
         self.live_app = ""
@@ -109,10 +119,11 @@ class Dictation:
                 if self.recorder is not None:
                     if self.live:
                         self.live.stop()
-                    recorder = self.recorder
-                    self.recorder, self.live, self.latched = None, None, False
+                    recorder, listener = self.recorder, self.listener
+                    self.recorder, self.listener, self.live, self.latched = None, None, None, False
                     self.ducker.restore()
                     recorder.stop()
+                    extensions.stop_listening(listener)
                     self.fb.done()
             elif action == "start":
                 if self.recorder is None:
@@ -184,6 +195,7 @@ class Dictation:
             self.fb.error(str(e), e.brief, e.icon)
             return
         self.latched, self.second_work, self.cued = False, second_work, False
+        self.listener = extensions.listen(self, self.recorder)
         self.ducker.duck()
         self.pressed_at = self.last_used = time.monotonic()
         threading.Thread(target=self._cue_when_live, args=(self.recorder,), daemon=True).start()
@@ -249,20 +261,22 @@ class Dictation:
         with self.lock:
             if self.recorder is None:
                 return
-            recorder, live = self.recorder, self.live
-            self.recorder, self.live, self.latched = None, None, False
+            recorder, live, listener = self.recorder, self.live, self.listener
+            self.recorder, self.live, self.listener, self.latched = None, None, None, False
             if live:
                 live.stop()  # the last pass has the rest
             self.ducker.restore()
             if time.monotonic() - self.pressed_at < self.cfg.min_hold:
                 recorder.stop()
+                extensions.stop_listening(listener)
                 self.fb.done()
                 return
             self._cue()  # let go before the mic was live: the pill still opens, to show the work
             self.fb.working()
             recorder.on_level = None
             self.tail = Tail(recorder, TAIL_SECONDS if tail else 0)
-            worker = threading.Thread(target=self._run_out, args=(self.tail, live, self.second_work, self.live_app), daemon=True)
+            extensions.key_released(listener, self.tail)
+            worker = threading.Thread(target=self._run_out, args=(self.tail, live, self.second_work, self.live_app, listener), daemon=True)
             worker.start()
             self.threads.append(worker)
 
@@ -272,7 +286,15 @@ class Dictation:
             self.tail.cut.set()
             self.tail.stopped.wait(1)
 
-    def _run_out(self, tail, live, second, app):
+    def _run_out(self, tail, live, second, app, listener=None):
+        self.current.listener = listener
+        try:
+            self._after_release(tail, live, second, app)
+        finally:
+            self.current.listener = None
+            extensions.stop_listening(listener)
+
+    def _after_release(self, tail, live, second, app):
         recording = tail.run_out()
         with self.lock:  # after `stopped` is set, so _cut_tail can wait for it while holding the lock
             if self.tail is tail:
@@ -287,6 +309,9 @@ class Dictation:
             self.process(recording)
 
     def transcribe(self, speech) -> tuple[str, str]:
+        heard = extensions.heard(getattr(self.current, "listener", None))
+        if heard is not None:
+            return heard
         return transcribe(self.cfg, self.local, speech)
 
     def _transcribe_live(self, speech) -> str:
@@ -299,7 +324,7 @@ class Dictation:
     def _types_live(self) -> bool:
         """Live typing needs text that is final as it is spoken, and a place to type it. Anything that changes the
         whole text afterwards, or keeps it out of the app, gets the normal paste at the end."""
-        if self.second_work or not self.cfg.live_text or self.cfg.post_hook.strip() or extensions.rewriter(self):
+        if self.second_work or not self.cfg.live_text or self.cfg.post_hook.strip() or hasattr(self.listener, "text") or extensions.rewriter(self):
             return False
         self.live_app = self.focus()
         return paste.rule_for(self.cfg.app_rules, self.live_app) not in ("off", "clipboard")
@@ -469,6 +494,13 @@ class Dictation:
                 self.local.unload()
 
 
+def _open_sound():
+    try:
+        audio.sound_library()
+    except Exception as e:  # the first press says it on the screen
+        print(f"stentor: the audio library didn't open: {e}", file=sys.stderr, flush=True)
+
+
 def run(cfg: Config) -> int:
     from . import tray
     from .settings_ui import SettingsServer, running_url
@@ -541,6 +573,8 @@ def run(cfg: Config) -> int:
     if sys.platform == "darwin":
         from . import macos
         macos.ask_microphone()
+    elif sys.platform.startswith("linux"):  # or the first press waits for it; elsewhere PortAudio only knows the
+        threading.Thread(target=_open_sound, daemon=True).start()  # microphones there were when it opened
 
     def tick():
         dictation.tick()

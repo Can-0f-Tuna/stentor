@@ -2,6 +2,7 @@ import os
 import struct
 import sys
 import threading
+import time
 
 import pytest
 
@@ -58,6 +59,31 @@ def test_evdev_backend_reads_events():
     actions = []
     EvdevBackend([os.fdopen(r, "rb", buffering=0)]).run(HoldDetector(parse_hotkey("alt+space")), actions.append)
     assert actions == ["start", "stop"]
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="evdev is Linux only")
+def test_typing_does_not_run_the_tick_at_every_key(monkeypatch):
+    """The tick reads files, and it ran for every event of every key typed in any app."""
+    r, w = os.pipe()
+    ticks, reads = [], []
+
+    class Keyboard:
+        def fileno(self):
+            return r
+
+        def read(self, n):
+            reads.append(n)
+            return os.read(r, n)
+
+    os.write(w, b"".join(_event(30, i % 2) for i in range(100)))
+
+    def tick():
+        ticks.append(time.monotonic())
+        os.close(w)
+    began = time.monotonic()
+    EvdevBackend([Keyboard()]).run(HoldDetector(parse_hotkey("alt+space")), lambda action: None, on_tick=tick, tick_seconds=0.1)
+    os.close(r)
+    assert len(ticks) == 1 and ticks[0] - began >= 0.09 and len(reads) <= 3
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Linux keyboards; select() takes only sockets on Windows")

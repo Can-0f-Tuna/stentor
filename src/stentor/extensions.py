@@ -14,6 +14,18 @@ Dictating:
   after_dictation(dictation, audio, raw, cleaned, final, app)
                                               once the text went out, also when the app's rule is to do nothing. Not
                                               after a text hook drops it. Typed live, raw and cleaned are `final` too
+Listening along, while a recording is made:
+  listen(dictation, recorder) -> listener     at each press, once the microphone is open; None to sit this one out.
+                                              `recorder.chunks` fills with blocks of 16 kHz int16 samples, and
+                                              `recorder.on_block` can be set to hear of each: it runs in the audio
+                                              callback, so it must return at once. The first listener is used.
+                                              A listener has any of
+    release(tail)                             the key came up. Recording goes on for tail.wanted samples in all, to
+                                              catch the last word; tail.end() stops it sooner, once the voice has ended
+    text() -> (str, source) | None            in place of transcribing the clip, once the recording has stopped; with
+                                              this method nothing is typed live. None leaves the clip to the
+                                              transcriber. A failure does too, except a Problem: that is the answer
+    close()                                   it is over: used, cancelled or too short. Always called
 Transcribing:
   transcribe(cfg, speech, force, prompt, live) -> str | None
                                               the text of `speech` (16 kHz float32 samples), in place of the
@@ -99,7 +111,9 @@ def _all(name: str, *args, passes=()) -> list:
 
 
 def _first(name: str, *args):
-    return next((result for result in _all(name, *args) if result is not None), None)
+    """The first answer; the extensions after it are not asked."""
+    results = (_call(hook, *args) for hook in _hooks(name))
+    return next((result for result in results if result is not None and result is not FAILED), None)
 
 
 def _through(name: str, value, *args, passes=()):
@@ -141,6 +155,30 @@ def rewriter(dictation):
 
 def after_dictation(dictation, audio, raw: str, cleaned: str, final: str, app: str):
     _all("after_dictation", dictation, audio, raw, cleaned, final, app)
+
+
+def listen(dictation, recorder):
+    return _first("listen", dictation, recorder)
+
+
+def _tell(listener, name: str, *args, passes=()):
+    method = getattr(listener, name, None)
+    result = _call(method, *args, passes=passes) if method else None
+    return None if result is FAILED else result
+
+
+def key_released(listener, tail):
+    _tell(listener, "release", tail)
+
+
+def heard(listener):
+    """(text, source) from a listener that worked the text out as you spoke, or None."""
+    from .audio import Problem
+    return _tell(listener, "text", passes=Problem)
+
+
+def stop_listening(listener):
+    _tell(listener, "close")
 
 
 def transcribe(cfg, speech, hints, live: bool = False):

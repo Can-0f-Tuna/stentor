@@ -18,7 +18,7 @@ Install the core with `--with-editable ..` as above: with `--with ..`, uv may re
 ## Repository layout
 
 - `src/stentor`, `tests/`: the app itself, the `stentor` package (`pyproject.toml` at the root).
-- `app/`: the `stentor-pro` package (`app/src/stentor_pro`, `app/tests`, its own `app/pyproject.toml`): the account and sign-in, the Stentor Cloud client, the clean-up and edit-by-voice client, the automatic local Hebrew and English models, the voice check (Silero VAD) and the opt-in recordings client. It plugs into the app through the `stentor.extensions` entry point group; `src/stentor/extensions.py` lists what an extension can do. The install command on the website brings both; the scripts in `install/` and a plain `uv tool install` bring only the app.
+- `app/`: the `stentor-pro` package (`app/src/stentor_pro`, `app/tests`, its own `app/pyproject.toml`): the account and sign-in, the Stentor Cloud client, the clean-up and edit-by-voice client, the extra local models for Hebrew and English, listening along while you speak, the voice check (Silero VAD) and the opt-in recordings client. It plugs into the app through the `stentor.extensions` entry point group; `src/stentor/extensions.py` lists what an extension can do. The install command on the website brings both; the scripts in `install/` and a plain `uv tool install` bring only the app.
 - `install/`: the install scripts.
 
 ## Releases

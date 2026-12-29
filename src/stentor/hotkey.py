@@ -330,31 +330,27 @@ class EvdevBackend:
         return bool(self.devices)
 
     def run(self, detector: HoldDetector, on_action, on_tick=None, tick_seconds: float = 5.0):
-        scanned = time.monotonic()
+        ticked = time.monotonic()
         while self.devices or self.watch:
             ready, _, _ = select.select(self.devices, [], [], tick_seconds if on_tick or self.watch else None)
-            if self.watch and time.monotonic() - scanned >= tick_seconds:  # not at every key: it reads a file
-                scanned = time.monotonic()
-                self.rescan()
-            if not ready:
-                if on_tick:
-                    on_tick()
-                continue
             for dev in ready:
                 try:
-                    raw = dev.read(EV_SIZE)
+                    raw = dev.read(EV_SIZE * 64)  # all there is: a key press alone is three events
                 except OSError:  # ENODEV: a headset or keyboard turned off; the others go on, and it is reopened when it returns
                     raw = b""
                 if len(raw) < EV_SIZE:  # device went away (or a test pipe closed)
                     self._drop(dev) if dev in self.paths else self.devices.remove(dev)
                     continue
-                _, _, ev_type, code, value = struct.unpack(EV_FORMAT, raw)
-                name = CODE_TO_NAME.get(code)
-                if ev_type != EV_KEY or value == 2 or name is None:
-                    continue
-                action = detector.feed(name, code, value == 1)
-                if action:
-                    on_action(action)
+                for _, _, ev_type, code, value in struct.iter_unpack(EV_FORMAT, raw[:len(raw) - len(raw) % EV_SIZE]):
+                    name = CODE_TO_NAME.get(code) if ev_type == EV_KEY and value != 2 else None
+                    action = name and detector.feed(name, code, value == 1)
+                    if action:
+                        on_action(action)
+            if ready and time.monotonic() - ticked < tick_seconds:
+                continue  # not at every key you type in any app: a tick reads files
+            ticked = time.monotonic()
+            if self.watch:
+                self.rescan()
             if on_tick:
                 on_tick()
 

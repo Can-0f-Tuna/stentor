@@ -85,6 +85,7 @@ def checks(cfg, online: bool = True) -> list:
     """Rows of {ok, text, fix}; `fix` is in plain words, for failed rows. `online` False stays on this computer:
     the key isn't tried with the service, and extensions, which may call out, are left out."""
     from . import ducking
+    from .audio import sound_library
     from .hotkey import choose_backend, desktop_keeps, parse_hotkey
     from .paste import missing_tools
     from .providers import LocalTranscriber, check_api
@@ -108,8 +109,7 @@ def checks(cfg, online: bool = True) -> list:
     if sys.platform == "darwin":
         _mac_rows(line)
     try:
-        import sounddevice as sd
-        has_mic = any(d["max_input_channels"] > 0 for d in sd.query_devices())
+        has_mic = any(d["max_input_channels"] > 0 for d in sound_library().query_devices())
         line(has_mic, "microphone found", "Plug in or enable a microphone.")
     except Exception as e:
         hint = "Install libportaudio2 (apt) or portaudio (dnf, pacman)." if sys.platform.startswith("linux") else "Install Stentor again: its audio part did not load."

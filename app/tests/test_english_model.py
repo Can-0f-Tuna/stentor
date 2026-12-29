@@ -11,7 +11,7 @@ from stentor.app import Dictation, transcribe
 from stentor.config import Config
 from stentor.providers import TranscribeError
 from stentor.settings_ui import SettingsServer
-from stentor_pro import english_model, hebrew_model
+from stentor_pro import english_model, hebrew_model, local_model
 from stentor_pro.english_model import REPO
 
 from helpers import FakeFeedback
@@ -37,7 +37,7 @@ def machine(monkeypatch, pro):
                 raise RuntimeError("no such file")
             state.heard.append(len(audio) / sample_rate)
             return " from parakeet "
-    monkeypatch.setattr(hebrew_model, "memory", lambda: state.memory)
+    monkeypatch.setattr(local_model, "memory", lambda: state.memory)
     monkeypatch.setattr(hebrew_model, "system_hebrew", lambda: False)
     monkeypatch.setattr(hebrew_model, "downloaded", lambda: True)
     monkeypatch.setattr(english_model, "installed", lambda: state.installed)
@@ -147,7 +147,7 @@ def test_the_download_runs_in_the_background_and_dictation_keeps_small_until_it_
     machine.on_disk, machine.gate = False, threading.Event()
     cfg, server, fb = start(languages="en")
     assert cfg.local_model == "small"  # a dictation now doesn't wait for 620 MB
-    assert "downloading" in server.state()["local_models"][-1][1]
+    assert "downloading" in dict(server.state()["local_models"])[REPO]
     assert wait_until(lambda: fb.log) and "Downloading the English model" in fb.log[0][1]
     machine.gate.set()
     assert wait_until(lambda: cfg.local_model == REPO)
@@ -173,7 +173,7 @@ def test_a_model_that_doesnt_run_says_so_and_whisper_is_not_asked_for_its_name(m
 def test_the_model_leaves_memory_after_a_stretch_unused(machine, start, pro, monkeypatch):
     cfg, _, _ = start(languages="en")
     engine = pro.english.engine
-    engine.model, engine.used = object(), english_model.time.monotonic()
+    engine.model, engine.used = object(), local_model.time.monotonic()
     pro.english.tick()
     assert engine.model is not None
     engine.used -= cfg.idle_unload_seconds + 1

@@ -466,7 +466,7 @@ def test_learned_terms_join_the_spelling_hint_within_the_limit(cloud_account):
 
 
 class FakeRecorderStub:
-    def stop(self):
+    def stop(self, wait=True):
         return None
 
 

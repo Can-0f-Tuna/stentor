@@ -30,6 +30,8 @@ With **This computer**, Automatic starts with Whisper `small` through faster-whi
 | Hebrew among the picked languages, or none picked on a computer set to Hebrew | ivrit.ai Whisper large-v3 turbo | about 1.6 GB |
 | Anything else | Whisper `small` | on first use |
 
+With Hebrew as the only picked language, **Choose another** also offers **Hebrew, instant** (Yakov Kolani's streaming Zipformer, 72 MB). It transcribes while you speak, so the text is there right after you let go, and it needs far less memory. It writes English words badly and takes no spelling hint, so Automatic never picks it.
+
 If a request to a speech service fails and the offline engine is installed, Stentor falls back to the local model.
 
 ## History
@@ -50,7 +52,7 @@ When an update is waiting (automatic updates off, or the install failed), the re
 
 Hotkey format: modifiers (`alt`, `ctrl`, `shift`, `super`) plus one key (`space`, a-z, 0-9, f1-f12), for example `ctrl+alt+d`.
 
-After you let go, the microphone stays on for 200 ms, because the last word often isn't over yet. The stop sound and your music come back at the release itself. A clip with no speech before the release stays silent, whatever comes after it.
+After you let go, the microphone stays on for up to 200 ms, because the last word often isn't over yet. With the official install it stops sooner once your voice has ended, which the Silero voice detector tells from other sounds. The stop sound and your music come back at the release itself. A clip with no speech before the release stays silent, whatever comes after it.
 
 ## Per-app rules
 

@@ -1,12 +1,13 @@
 """An extension can add to the app and a broken one can't stop it. Real entry points are in the private package's tests."""
-import sys
 import json
+import sys
+import types
 import urllib.error
 import urllib.request
 
 import pytest
 
-from stentor import cli, config, extensions, textproc
+from stentor import audio, cli, config, extensions, textproc
 from stentor.app import Dictation
 from stentor.config import Config
 from stentor.settings_ui import SettingsServer
@@ -393,3 +394,76 @@ def test_with_no_extensions_the_hooks_do_nothing():
     assert extensions.second_hotkey(cfg, None) is None and extensions.second_recording(None) is None
     assert extensions.adjust_prompt("x", cfg) == "x" and extensions.adjust_words({"a": "b"}, cfg) == {"a": "b"}
     assert extensions.pill_lines() == [] and extensions.notices() == [] and extensions.settings_page() == ("", "")
+
+
+class Listening:
+    """An extension that is its own listener. `answer`: what text() gives, or raises."""
+
+    def __init__(self, answer=None):
+        self.answer, self.calls = answer, []
+
+    def listen(self, dictation, recorder):
+        self.calls.append("listen")
+        return self
+
+    def release(self, tail):
+        self.calls.append(("release", tail.released > 0))
+
+    def text(self):
+        self.calls.append("text")
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        return self.answer
+
+    def close(self):
+        self.calls.append("close")
+
+
+def test_a_listener_gives_the_text_and_the_service_is_not_asked(add, api):
+    first, second = Listening(("as spoken", "me")), Listening()
+    add(first, second)
+    d, out, _ = dictation(cfg_for(api))
+    tap(d, 0.15)
+    settle(d)
+    assert [c["text"] for c in out.calls] == ["as spoken"] and api.requests == []
+    assert first.calls == ["listen", ("release", True), "text", "close"]
+    assert second.calls == []  # one listener hears a recording
+
+
+@pytest.mark.parametrize("answer", [None, RuntimeError("broken")])
+def test_without_an_answer_the_service_gets_the_clip(add, api, answer):
+    listener = Listening(answer)
+    add(listener)
+    d, out, _ = dictation(cfg_for(api))
+    tap(d, 0.15)
+    settle(d)
+    assert [c["text"] for c in out.calls] == ["hello world"] and listener.calls[-1] == "close"
+
+
+def test_a_problem_is_the_answer_and_the_clip_goes_nowhere_else(add, api):
+    add(Listening(audio.Problem("the server is away", "Server away")))
+    d, out, fb = dictation(cfg_for(api))
+    tap(d, 0.15)
+    settle(d)
+    assert out.calls == [] and api.requests == [] and ("error", "Server away") in fb.log
+
+
+@pytest.mark.parametrize("how", ["cancel", "short"])
+def test_a_press_that_comes_to_nothing_only_closes_the_listener(add, api, how):
+    listener = Listening(("words", "me"))
+    add(listener)
+    cfg = cfg_for(api)
+    cfg.min_hold = 10 if how == "short" else 0
+    d, out, _ = dictation(cfg)
+    d.on_action("start")
+    d.on_action("cancel" if how == "cancel" else "stop")
+    settle(d)
+    assert listener.calls == ["listen", "close"] and out.calls == []
+
+
+def test_a_listener_that_fails_everywhere_costs_nothing(add, api):
+    add(types.SimpleNamespace(listen=lambda dictation, recorder: Broken()))
+    d, out, _ = dictation(cfg_for(api))
+    tap(d, 0.15)
+    settle(d)
+    assert [c["text"] for c in out.calls] == ["hello world"]

@@ -39,7 +39,7 @@ class FakeRecorder:
     def samples(self):  # the whole clip has arrived, and more keeps coming
         return 32000 + int((time.monotonic() - self.started) * audio.SAMPLE_RATE)
 
-    def stop(self):
+    def stop(self, wait=True):
         return np.concatenate([np.zeros(8000, np.float32), self.audio, np.zeros(8000, np.float32)])
 
 
@@ -191,7 +191,7 @@ class TalkingRecorder(FakeRecorder):
                 time.sleep(0.02)
         threading.Thread(target=feed, daemon=True).start()
 
-    def stop(self):
+    def stop(self, wait=True):
         self.running = False
         return super().stop()
 
@@ -485,7 +485,7 @@ def test_live_typing_stays_out_of_the_way_of_what_changes_the_text(api, settings
 
 def test_a_dead_microphone_is_explained(api):
     class Muted(FakeRecorder):
-        def stop(self):
+        def stop(self, wait=True):
             return np.zeros(audio.SAMPLE_RATE * 2, np.float32)
     d, _, fb = dictation(cfg_for(api, min_hold=0), recorder=Muted)
     d.on_action("start")
@@ -500,7 +500,7 @@ class SlowMic:
     def __init__(self, on_level=None):
         self.live = threading.Event()
 
-    def stop(self):
+    def stop(self, wait=True):
         return np.zeros(16000, dtype=np.float32)
 
 

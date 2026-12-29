@@ -20,9 +20,10 @@ class FakeRecorder:
     def __init__(self, on_level):
         t = np.arange(audio.SAMPLE_RATE) / audio.SAMPLE_RATE
         self.audio = (np.sin(2 * np.pi * 220 * t) * 0.3).astype(np.float32)
+        self.chunks = []
         self.samples = 3 * audio.SAMPLE_RATE  # past the release tail, so finish() doesn't wait for more
 
-    def stop(self):
+    def stop(self, wait=True):
         return np.concatenate([np.zeros(8000, np.float32), self.audio, np.zeros(8000, np.float32)])
 
 
