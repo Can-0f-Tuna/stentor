@@ -128,3 +128,69 @@ class SpeechCheck:
         except Exception as e:  # the type only: nothing of the audio
             print(f"stentor: the voice check failed ({type(e).__name__})", file=sys.stderr, flush=True)
             return False
+
+
+class Ending:
+    """Has the speaker finished? The same model, on each 32 ms of a recording as it is made.
+
+    A key click, a fan or a door is loud but is not a voice, so loudness kept most recordings open for the whole time
+    the app waits for a last word. The three numbers come from 292 recorded dictations: ending the recording by them
+    left the word errors of a streaming recognizer as they were, on the recordings they were chosen on and on the
+    later ones."""
+    HEARD = 0.5  # a voice
+    QUIET = 0.35  # below this in every window: no voice
+    ASK = 2  # quiet windows after which a pause is likely, and the text so far worth having
+    END = 3  # quiet windows that end a recording once the key is up
+    # which samples of a window, with the CONTEXT before it, go into each of its four overlapping pieces
+    PIECES = np.pad(np.arange(CONTEXT + WINDOW), 128, mode="reflect")[np.arange(128, 577, 128)[:, None] + np.arange(256)]
+    model = None  # the weights, shared by every recording
+
+    def __init__(self):
+        if Ending.model is None:
+            Ending.model = Silero()
+        self.heard = False
+        self.quiet = 0  # windows without a voice, up to now
+        self._h = self._c = np.zeros(HIDDEN, np.float32)
+        self._last = np.zeros(CONTEXT, np.float32)
+        self._peak = 1.0  # loudest sample so far, in PCM units
+        self._rest = np.zeros(0, np.int16)
+
+    def feed(self, block):
+        """True when a voice is in the audio that this block completes."""
+        samples = np.concatenate((self._rest, block))
+        voice = False
+        whole = len(samples) - len(samples) % WINDOW
+        for start in range(0, whole, WINDOW):
+            p = self._probability(samples[start:start + WINDOW].astype(np.float32))
+            self.heard = self.heard or p >= self.HEARD
+            if p < self.QUIET:
+                self.quiet += 1
+            else:
+                self.quiet, voice = 0, True
+        self._rest = samples[whole:].copy()
+        return voice
+
+    def asks(self):
+        return self.heard and self.quiet >= self.ASK
+
+    def ended(self):
+        return self.heard and self.quiet >= self.END
+
+    def _probability(self, window):
+        """Silero.probabilities for one window, with the state and the level carried over from the ones before."""
+        m = self.model
+        self._peak = max(self._peak, float(np.abs(window).max()))
+        x = np.concatenate((self._last, window)) * np.float32(LEVEL / self._peak)
+        self._last = window[-CONTEXT:]
+        spectrum = x[self.PIECES] @ m.basis
+        x = np.sqrt(spectrum[:, :129] ** 2 + spectrum[:, 129:] ** 2)
+        for weight, bias, step in m.convs:
+            padded = np.zeros((len(x) + 2, x.shape[1]), np.float32)
+            padded[1:-1] = x
+            taps = np.array([padded[i:i + 3].ravel() for i in range(0, len(x), step)])
+            x = np.maximum(taps @ weight + bias, 0)
+        gates = x[0] @ m.w + m.b + self._h @ m.r
+        self._c = (_sigmoid(gates[2 * HIDDEN:3 * HIDDEN]) * self._c
+                   + _sigmoid(gates[:HIDDEN]) * np.tanh(gates[3 * HIDDEN:]))
+        self._h = _sigmoid(gates[HIDDEN:2 * HIDDEN]) * np.tanh(self._c)
+        return float(_sigmoid(np.maximum(self._h, 0) @ m.out_w + m.out_b))

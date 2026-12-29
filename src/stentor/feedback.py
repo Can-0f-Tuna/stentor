@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 
 from . import extensions, indicator
-from .audio import SAMPLE_RATE
+from .audio import SAMPLE_RATE, sound_library
 from .config import env, pill_available
 
 QML = Path(__file__).with_name("overlay.qml")
@@ -101,8 +101,7 @@ class Feedback:
                     from . import macos
                     macos.play_sound(TONES[name])
                 else:
-                    import sounddevice as sd
-                    sd.play(TONES[name], SAMPLE_RATE)
+                    sound_library().play(TONES[name], SAMPLE_RATE)
             except Exception:
                 pass
         threading.Thread(target=play, daemon=True).start()

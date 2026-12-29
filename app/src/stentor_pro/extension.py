@@ -1,6 +1,6 @@
 """What Stentor gets from this package, through its `stentor.extensions` entry point: the account and the sign-in,
 Stentor Cloud (the "plus" plan inside: it transcribes in the cloud, is bought here, and brings the clean-up, edit by
-voice and the dictionary that learns) with its settings, the notices, the local Hebrew and English models, the second
+voice and the dictionary that learns) with its settings, the notices, the local models, the second
 language check, and the question about sharing recordings with what follows from it.
 
 Nothing here asks for an account before you dictate: "This computer" and a key of your own work signed out. The
@@ -20,7 +20,7 @@ from stentor.config import LOCAL_MODELS
 from stentor.hotkey import parse_hotkey
 from stentor.settings_ui import SETTINGS_TITLE, STALE_PAGE
 
-from . import english_model, hebrew_model, premium, selection, silence
+from . import english_model, hebrew_model, instant_hebrew, listening, local_model, premium, selection, silence
 from .account import Account
 from .channel import Channel
 from .cloud import Cloud
@@ -146,6 +146,8 @@ class Extension:
         self.sure = None
         self.hebrew = hebrew_model.HebrewModel()  # the local model Automatic picks for Hebrew
         self.english = english_model.EnglishModel()  # and for English alone, which this package runs itself
+        self.instant = instant_hebrew.InstantHebrew()  # for Hebrew alone, if you choose it: it works while you speak
+        self.models = [self.hebrew, self.english, self.instant]
         self.voice = silence.SpeechCheck()  # stops a clip of room noise before it turns into words
 
     def session(self, dictation) -> Session:
@@ -203,8 +205,13 @@ class Extension:
 
     # ---------- transcribing ----------
 
+    def listen(self, dictation, recorder):
+        if self.instant.takes(dictation.cfg):
+            return listening.StreamListener(recorder, self.instant.engine)
+        return listening.Listener(recorder)
+
     def transcribe(self, cfg, speech, force: str, prompt: str, live: bool):
-        """Stentor Cloud for a subscriber, or the local English model when the settings name it; None leaves the clip to the
+        """Stentor Cloud for a subscriber, or the local model of this package that the settings name; None leaves the clip to the
         service in the settings. A clip with no voice in it is nobody's: its text is empty. So is a live phrase:
         typing moves past one only once it ends in a pause, and one still going is sent again longer, so a voice
         that starts late in it is heard then."""
@@ -212,12 +219,11 @@ class Extension:
             print(f"no voice in this {'phrase' if live else 'clip'}, so it is not transcribed", flush=True)
             return ""
         text = self.cloud.transcribe(cfg, speech, force, prompt, live)
-        if text is None and self.english.takes(cfg):
-            return self.english.transcribe(cfg, speech)
-        return text
+        own = next((model for model in self.models if model.takes(cfg)), None)
+        return own.transcribe(speech) if text is None and own else text
 
     def transcribes(self, cfg) -> bool:
-        return self.cloud.wanted(cfg) or self.english.takes(cfg)
+        return self.cloud.wanted(cfg) or any(model.takes(cfg) for model in self.models)
 
     # ---------- text ----------
 
@@ -254,13 +260,13 @@ class Extension:
         self.feedback = dictation.fb
         self.cloud.notify = premium.notify = dictation.fb.notify
         self.dictation = weakref.ref(dictation)
-        self.hebrew.started(dictation.cfg, server.save, dictation.fb.notify)
-        self.english.started(dictation.cfg, server.save, dictation.fb.notify)
+        for model in self.models:
+            model.started(dictation.cfg, server.save, dictation.fb.notify)
 
     def tick(self):
         self.account.tick()
-        self.hebrew.tick()
-        self.english.tick()
+        for model in self.models:
+            model.tick()
         self.collector.tick()
         if self.card_sent and not self.collector.should_ask():  # answered, or the switch went off
             self.feedback.send("K -")
@@ -289,14 +295,17 @@ class Extension:
     # ---------- settings and commands ----------
 
     def settings_fields(self) -> dict:
-        return {**FIELDS, **hebrew_model.FIELDS}
+        return {**FIELDS, **local_model.FIELDS}
 
     def settings_state(self, cfg) -> dict:
+        local_models = LOCAL_MODELS
+        for model in self.models:
+            local_models = model.models(local_models, cfg)
         return {"account": self.account.public(),
                 "premium": {"terms": terms_of(option(cfg, "learned_terms"))},
                 "sharing": {"on": self.collector.switched_on(), "ask": self.collector.should_ask(), "answer": self.collector.answer(),
                             "page": f"{self.account.site}/data"},
-                "local_models": self.english.models(self.hebrew.models(LOCAL_MODELS, cfg), cfg),
+                "local_models": local_models,
                 "clean": {"models": premium.CLEAN_MODELS, "last": self._last_clean()}}
 
     def _last_clean(self):
@@ -333,9 +342,7 @@ class Extension:
         new.extra["learned_terms"] = ", ".join(terms_of(option(new, "learned_terms"))[-MAX_TERMS:])
         fixes = {k: v for k, v in option(new, "learned_fixes").items() if len(k) <= MAX_WORD and len(v) <= MAX_WORD}
         new.extra["learned_fixes"] = dict(list(fixes.items())[-MAX_FIXES:])
-        self.english.release(new)  # first, so the Hebrew model's check sees Automatic where English can't serve
-        self.hebrew.check(new, changes)
-        self.english.check(new, changes)
+        local_model.settle(self.models, new, changes)
 
     def settings_routes(self, server) -> dict:
         def sign_in() -> dict:

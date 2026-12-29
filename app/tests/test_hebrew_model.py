@@ -8,7 +8,7 @@ from stentor import config
 from stentor.app import Dictation
 from stentor.config import Config
 from stentor.settings_ui import SettingsServer
-from stentor_pro import hebrew_model
+from stentor_pro import hebrew_model, local_model
 from stentor_pro.hebrew_model import REPO
 
 from helpers import FakeFeedback
@@ -26,7 +26,7 @@ def machine(monkeypatch):
             state.gate.wait(5)
         state.fetched.append(REPO)
         state.on_disk = True
-    monkeypatch.setattr(hebrew_model, "memory", lambda: state.memory)
+    monkeypatch.setattr(local_model, "memory", lambda: state.memory)
     monkeypatch.setattr(hebrew_model, "system_hebrew", lambda: state.hebrew)
     monkeypatch.setattr(hebrew_model, "downloaded", lambda: state.on_disk)
     monkeypatch.setattr(hebrew_model, "download", download)
@@ -109,7 +109,7 @@ def test_the_download_runs_in_the_background_and_dictation_keeps_small_until_it_
     machine.on_disk, machine.gate = False, threading.Event()
     cfg, server, fb = start(languages="he")
     assert cfg.local_model == "small"  # a dictation now doesn't wait for 1.6 GB
-    assert "downloading" in server.state()["local_models"][-1][1]
+    assert "downloading" in dict(server.state()["local_models"])[REPO]
     assert wait_until(lambda: fb.log) and "Downloading the Hebrew model" in fb.log[0][1]
     machine.gate.set()
     assert wait_until(lambda: cfg.local_model == REPO)

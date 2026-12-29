@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "stentor-pro"
 dynamic = ["version"]
-description = "The account, Stentor Cloud client, local Hebrew and English models and second language check of Stentor."
+description = "The account, Stentor Cloud client, local models and second language check of Stentor."
 license = { text = "MIT" }
 requires-python = ">=3.10"
 dependencies = ["stentor>=0.10.0"]
@@ -24,3 +24,4 @@ packages = ["src/stentor_pro"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["real: with the real voice detector"]

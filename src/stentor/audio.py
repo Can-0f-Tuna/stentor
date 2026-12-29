@@ -27,6 +27,23 @@ class MicError(Problem):
     pass
 
 
+def sound_library():
+    """sounddevice, which opens PortAudio when it is first imported: a quarter of a second.
+
+    On Linux without PortAudio's JACK client. Where JACK is PipeWire's (Fedora and others), that client runs for as
+    long as the program does and keeps the whole audio graph awake: 47 wakeups a second with nothing recording,
+    against none. Sound goes through ALSA, as it did."""
+    quiet = sys.platform.startswith("linux") and "sounddevice" not in sys.modules and "PIPEWIRE_NOJACK" not in os.environ
+    if quiet:
+        os.environ["PIPEWIRE_NOJACK"] = "1"
+    try:
+        import sounddevice
+    finally:
+        if quiet:
+            os.environ.pop("PIPEWIRE_NOJACK", None)  # not for the programs we start
+    return sounddevice
+
+
 class Recorder:
     """Captures 16 kHz mono audio until stop(), reporting loudness (0..1) to on_level as it goes."""
 
@@ -34,10 +51,11 @@ class Recorder:
 
     def __init__(self, on_level=None):
         try:
-            import sounddevice as sd
+            sd = sound_library()
         except OSError as e:  # PortAudio missing (Linux: install libportaudio2)
             raise MicError(f"audio library not found: {e}", "The audio library is missing. Install libportaudio2.", "mic") from e
         self.on_level = on_level
+        self.on_block = None  # called after each block has joined `chunks`, for whoever listens along
         self.live = threading.Event()  # set at the first real sound; a Bluetooth mic gives none for over half a second
         self.chunks: list[np.ndarray] = []
         self.samples = 0  # how many have arrived
@@ -57,6 +75,8 @@ class Recorder:
         self.samples += len(samples)
         if not self.live.is_set() and samples.any():
             self.live.set()
+        if self.on_block:
+            self.on_block()
         if self.on_level:
             self.on_level(level_of(samples))
 
@@ -67,10 +87,15 @@ class Recorder:
             return np.zeros(0, dtype=np.float32)
         return np.concatenate(chunks).astype(np.float32) / 32768
 
-    def stop(self) -> np.ndarray:
-        """Returns what arrived. A stalled device can hang stream.stop() for good, so closing has its own thread."""
+    def stop(self, wait: bool = True) -> np.ndarray:
+        """Returns what arrived. A stalled device can hang stream.stop() for good, so closing has its own thread.
+        wait=False: all that is wanted is here, so the clip ends now and the device closes behind it."""
         Recorder.closing = threading.Thread(target=self._close, daemon=True)
+        if not wait:
+            clip, self.chunks = self.snapshot(), []  # a late block joins neither the clip nor whoever listens along
         Recorder.closing.start()
+        if not wait:
+            return clip
         Recorder.closing.join(CLOSE_WAIT)
         return self.snapshot()
 

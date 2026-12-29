@@ -1,4 +1,5 @@
 """The release tail, through the real Recorder and Dictation. Only the sound device is fake."""
+import os
 import sys
 import threading
 import time
@@ -255,3 +256,35 @@ def test_a_hung_device_does_not_stop_the_next_press_for_long(device):
     begun = time.monotonic()
     audio.Recorder().stop()
     assert time.monotonic() - begun < 1
+
+
+def test_a_listener_can_end_the_tail_and_nobody_waits_for_the_device(device):
+    mic = device(hang=True)  # stream.stop() never returns
+    d, _, out, clips = session(mic)
+    d.on_action("start")
+    time.sleep(0.3)
+    recorder, at = d.recorder, time.monotonic()
+    d.on_action("stop")
+    d.tail.end()
+    settle(d)
+    assert clips[0][0] - at < 0.05 and len(out.calls) == 1
+    kept = len(recorder.chunks)
+    time.sleep(0.05)
+    assert len(recorder.chunks) > kept  # the device still runs, and what it hears joins nothing
+
+
+def test_the_library_opens_without_jack_and_our_own_programs_dont_know(monkeypatch):
+    seen = []
+
+    class Finder:
+        def find_spec(self, name, path=None, target=None):
+            if name == "sounddevice":
+                seen.append(os.environ.get("PIPEWIRE_NOJACK"))
+                raise OSError("no PortAudio here")
+
+    monkeypatch.delitem(sys.modules, "sounddevice", raising=False)
+    monkeypatch.delenv("PIPEWIRE_NOJACK", raising=False)
+    monkeypatch.setattr(sys, "meta_path", [Finder(), *sys.meta_path])
+    with pytest.raises(OSError):
+        audio.sound_library()
+    assert seen == ["1" if sys.platform.startswith("linux") else None] and "PIPEWIRE_NOJACK" not in os.environ
