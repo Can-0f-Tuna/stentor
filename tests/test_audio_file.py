@@ -1,5 +1,6 @@
 import sys
 from subprocess import CompletedProcess
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -20,7 +21,7 @@ def test_read_audio_file_with_ffmpeg(tmp_path, monkeypatch):
         assert cmd[-3:] == ["-f", "s16le", "pipe:1"] and capture_output
         return CompletedProcess(cmd, 0, b"\x00\x80\x00\x00\x00\x40", b"")
 
-    monkeypatch.setattr(audio.subprocess, "run", run)
+    monkeypatch.setattr(audio, "subprocess", SimpleNamespace(run=run))  # not everyone's: on Windows, Python itself runs commands
     decoded = audio.read_audio_file(str(path))
     assert decoded.dtype == np.float32
     np.testing.assert_array_equal(decoded, [-1.0, 0.0, 0.5])
